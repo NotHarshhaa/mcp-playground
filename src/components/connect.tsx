@@ -54,12 +54,7 @@ export function Connect() {
       >
         {client.code}
       </pre>
-      <CopyButton
-        key={selected}
-        text={client.code}
-        label={`Copy ${client.label} setup`}
-        className="button-tonal mt-4"
-      />
+      <CopyButton key={selected} getText={client.code} className="button-tonal mt-4" />
     </div>
   )
 }

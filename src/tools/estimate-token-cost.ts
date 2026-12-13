@@ -19,14 +19,22 @@ export const estimateTokenCost = defineTool({
   description:
     'Work out what an LLM workload costs per request, day and month. You supply the model prices, so the answer never relies on an out-of-date price list.',
   input: z.object({
-    input_tokens: tokens.meta({ title: 'Input tokens per request', examples: [3000] }),
-    output_tokens: tokens.meta({ title: 'Output tokens per request', examples: [500] }),
+    input_tokens: tokens.meta({
+      title: 'Input tokens per request',
+      description: 'System prompt, history and tool results included.',
+      examples: [3000]
+    }),
+    output_tokens: tokens.meta({
+      title: 'Output tokens per request',
+      description: 'The average length of a reply.',
+      examples: [500]
+    }),
     requests_per_day: z
       .number()
       .int()
       .min(1)
       .max(1_000_000_000)
-      .meta({ title: 'Requests per day', examples: [2000] }),
+      .meta({ title: 'Requests per day', description: 'Every model call, not every user.', examples: [2000] }),
     input_price: price.meta({
       title: 'Input price',
       description: 'US dollars per million tokens.',

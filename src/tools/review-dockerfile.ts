@@ -176,6 +176,7 @@ export const reviewDockerfile = defineTool({
       .max(20_000)
       .meta({
         title: 'Dockerfile',
+        description: 'The full contents of the file.',
         examples: [
           'FROM node:latest\nWORKDIR /app\nENV API_TOKEN=abc123\nCOPY . .\nRUN npm install\nEXPOSE 3000\nCMD npm start'
         ]

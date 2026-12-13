@@ -5,6 +5,7 @@ import { CopyButton } from '@/components/copy-button'
 import { Playground } from '@/components/playground'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { MCP_URL, RATE_LIMIT_PER_MINUTE } from '@/lib/site'
+import { TOOLS } from '@/tools'
 
 const FACTS = [
   { title: 'Read-only', detail: 'Tools check and calculate. None of them can change anything.' },
@@ -21,6 +22,7 @@ const STEPS = [
 
 const PROMPTS = [
   'Check this Deployment for anything that would fail in production.',
+  'Is this GitHub Actions workflow safe to merge?',
   'When does the cron job 0 */6 * * 1-5 run next in India?',
   'Which of Harshhaa’s projects deal with RAG?'
 ]
@@ -68,12 +70,13 @@ export default function Page() {
               Try my MCP server in your browser
             </h1>
             <p className="mt-5 max-w-[58ch] text-lg text-muted-foreground">
-              MCP, the Model Context Protocol, is how AI assistants use outside tools. This is a real server with six of
-              them. Run one here, or connect your own assistant.
+              MCP, the Model Context Protocol, is how AI assistants use outside tools. This is a real server with{' '}
+              {TOOLS.length} of them for DevOps and AI work. Run one here, connect your own assistant, or test a server
+              of yours.
             </p>
             <div className="mt-8 flex max-w-2xl items-center gap-2 rounded-3xl bg-card p-2 pl-5 max-sm:flex-col max-sm:items-stretch max-sm:p-4">
               <code className="min-w-0 flex-1 wrap-anywhere max-sm:pb-2 max-sm:text-[0.8rem]">{MCP_URL}</code>
-              <CopyButton text={MCP_URL} label="Copy server address" />
+              <CopyButton getText={MCP_URL} />
             </div>
           </div>
           <ol aria-label="How it works" className="group-list">

@@ -1,10 +1,20 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, type LucideIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-export function CopyButton({ text, label, className }: { text: string; label: string; className?: string }) {
+export function CopyButton({
+  getText,
+  label = 'Copy',
+  icon: Icon = Copy,
+  className
+}: {
+  getText: string | (() => string)
+  label?: string
+  icon?: LucideIcon
+  className?: string
+}) {
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -15,17 +25,17 @@ export function CopyButton({ text, label, className }: { text: string; label: st
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(text)
+      await navigator.clipboard.writeText(typeof getText === 'string' ? getText : getText())
       setCopied(true)
     } catch {
-      // Clipboard access was blocked. The text stays on screen to select by hand.
+      // Clipboard access was blocked, or the form holds something that cannot be copied yet.
     }
   }
 
   return (
-    <button type="button" onClick={copy} aria-label={label} className={cn('button', className)}>
-      {copied ? <Check aria-hidden /> : <Copy aria-hidden />}
-      <span aria-live="polite">{copied ? 'Copied' : 'Copy'}</span>
+    <button type="button" onClick={copy} className={cn('button', className)}>
+      {copied ? <Check aria-hidden /> : <Icon aria-hidden />}
+      <span aria-live="polite">{copied ? 'Copied' : label}</span>
     </button>
   )
 }

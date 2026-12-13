@@ -5,6 +5,8 @@ import { createMcpServer } from '@/lib/mcp-server'
 import { TOOLS } from '.'
 import { checkManifest } from './check-kubernetes-yaml'
 import { reviewDockerfileSource } from './review-dockerfile'
+import { checkWorkflow } from './review-github-workflow'
+import { checkToolDefinitions } from './review-mcp-tool'
 import type { Report } from './types'
 
 const run = (name: string, args: unknown) => TOOLS.find((tool) => tool.name === name)!.run(args)
@@ -119,5 +121,66 @@ describe('calculators', () => {
     expect(report.items[0]!.title).toContain('02:30')
     expect(() => run('explain_cron', { expression: '99 * * * *' })).toThrow('not a valid cron')
     expect(() => run('explain_cron', { expression: '* * * * *', timezone: 'Mars/Base' })).toThrow('time zone')
+  })
+})
+
+describe('review_github_workflow', () => {
+  const workflow = (on: string, steps: string, top = 'permissions: { contents: read }') =>
+    titles(checkWorkflow(`on: ${on}\n${top}\njobs: { a: { runs-on: x, timeout-minutes: 5, steps: ${steps} } }`))
+
+  it('passes a safe workflow', () => {
+    expect(
+      workflow('push', '[{ uses: actions/checkout@v5 }, { run: npm ci }, { run: "echo ${{ github.sha }}" }]')
+    ).toBe('')
+  })
+
+  it('finds injection, unsafe checkouts, loose pins and unknown jobs', () => {
+    expect(workflow('issues', '[{ run: "echo ${{ github.event.issue.title }}" }]')).toContain('script injection')
+    expect(workflow('push', '[{ run: "echo ${{ github.head_ref }}" }]')).toContain('script injection')
+    const checkout = '[{ uses: actions/checkout@v5, with: { ref: "${{ github.event.pull_request.head.sha }}" } }]'
+    expect(workflow('[pull_request_target]', checkout)).toContain('untrusted code')
+    expect(workflow('pull_request', checkout)).toBe('')
+    expect(workflow('push', '[{ uses: a/b@v1 }]')).toContain('pin a/b')
+    expect(workflow('push', `[{ uses: a/b@${'a'.repeat(40)} }]`)).toBe('')
+    expect(titles(checkWorkflow('on: push\njobs: { a: { runs-on: x, needs: b, steps: [{ run: x }] } }'))).toContain(
+      'needs a job that does not exist'
+    )
+    expect(() => checkWorkflow('kind: Pod')).toThrow('GitHub Actions')
+  })
+})
+
+describe('review_mcp_tool', () => {
+  it('finds nothing wrong with this server, read from its own tools/list reply', async () => {
+    const client = new Client({ name: 'test', version: '1' })
+    const [a, b] = InMemoryTransport.createLinkedPair()
+    await Promise.all([createMcpServer().connect(a), client.connect(b)])
+    const found = checkToolDefinitions(JSON.stringify({ result: await client.listTools() }))
+    expect(found).toEqual([])
+  })
+
+  it('finds duplicate names and unknown required inputs', () => {
+    const tool = { name: 'x', inputSchema: { type: 'object', required: ['nope'] } }
+    const found = titles(checkToolDefinitions(JSON.stringify([tool, tool])))
+    expect(found).toContain('more than once')
+    expect(found).toContain('do not exist: nope')
+    expect(() => checkToolDefinitions('{')).toThrow('not valid JSON')
+  })
+})
+
+describe('planners', () => {
+  it('plans subnets that fit, and refuses ones that do not', () => {
+    const plan = run('plan_subnets', { vpc_cidr: '10.0.0.0/16', zones: 3, tiers: 'public, private' })
+    expect(plan.summary).toBe('6 subnets of /19, with 8,187 usable addresses each.')
+    expect(plan.items[5]).toEqual({ title: '10.0.160.0/19', detail: 'private, zone c' })
+    expect(titles(plan.items)).toContain('2 more subnets')
+    expect(() => run('plan_subnets', { vpc_cidr: '10.0.0.0/27', zones: 3, tiers: 'a' })).toThrow('do not fit')
+    expect(() => run('plan_subnets', { vpc_cidr: '10.0.0.1/16' })).toThrow('10.0.0.0/16')
+  })
+
+  it('calculates an error budget', () => {
+    const report = run('calculate_error_budget', { slo_percent: 99.9, requests_per_month: 5_000_000 })
+    expect(report.summary).toBe('99.9% allows 43 min 12 s of downtime in 30 days.')
+    expect(titles(report.items)).toContain('5,000 failed requests')
+    expect(titles(report.items)).toContain('1.44% errors over 1 hour')
   })
 })

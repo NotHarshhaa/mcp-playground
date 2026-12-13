@@ -1,12 +1,6 @@
-import { parseAllDocuments } from 'yaml'
 import { z } from 'zod'
 import { defineTool, reviewReport, type ReportItem } from './types'
-
-type Json = Record<string, unknown>
-
-const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value)
-const asObject = (value: unknown): Json => (isObject(value) ? value : {})
-const asObjects = (value: unknown): Json[] => (Array.isArray(value) ? value.filter(isObject) : [])
+import { asObject, asObjects, isObject, parseYaml, type Json } from './yaml'
 
 /** API versions that current clusters no longer serve, and what replaced them. */
 const REMOVED_APIS: Record<string, string> = {
@@ -141,32 +135,16 @@ function checkResource(resource: Json): ReportItem[] {
 }
 
 export function checkManifest(manifest: string): ReportItem[] {
-  const findings: ReportItem[] = []
-  let resources = 0
+  const { values, errors } = parseYaml(manifest)
+  if (values.length + errors.length === 0) throw new Error('No Kubernetes resources found in this YAML.')
 
-  for (const document of parseAllDocuments(manifest)) {
-    if (document.errors.length) {
-      resources++
-      for (const error of document.errors.slice(0, 5)) {
-        const line = error.linePos?.[0].line
-        findings.push({
-          tone: 'error',
-          title: `YAML error${line ? ` on line ${line}` : ''}`,
-          detail: error.message.split('\n')[0]!.replace(/ at line \d+, column \d+:?$/, '')
-        })
-      }
-      continue
-    }
-    const value: unknown = document.toJS()
-    if (value === null || value === undefined) continue
-    if (!isObject(value)) throw new Error('This is valid YAML, but not a Kubernetes resource.')
-    for (const resource of value.kind === 'List' ? asObjects(value.items) : [value]) {
-      resources++
-      findings.push(...checkResource(resource))
-    }
-  }
-  if (resources === 0) throw new Error('No Kubernetes resources found in this YAML.')
-  return findings
+  return [
+    ...errors,
+    ...values.flatMap((value) => {
+      if (!isObject(value)) throw new Error('This is valid YAML, but not a Kubernetes resource.')
+      return (value.kind === 'List' ? asObjects(value.items) : [value]).flatMap(checkResource)
+    })
+  ]
 }
 
 const EXAMPLE = `apiVersion: apps/v1

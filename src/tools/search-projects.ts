@@ -13,7 +13,10 @@ export const searchProjects = defineTool({
       .max(100)
       .optional()
       .meta({ title: 'Keywords', description: 'Leave empty to list everything.', examples: ['kubernetes'] }),
-    category: z.enum(CATEGORIES).optional().meta({ title: 'Category' })
+    category: z
+      .enum(CATEGORIES)
+      .optional()
+      .meta({ title: 'Category', description: 'Only show projects from one area.' })
   }),
   run({ query, category }) {
     const words = query?.toLowerCase().split(/\s+/).filter(Boolean) ?? []
