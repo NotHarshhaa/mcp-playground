@@ -46,8 +46,16 @@ export function toArguments(tool: RemoteTool, values: Values): Record<string, un
         case 'choice':
           return [[name, field.enum!.find((option) => String(option) === value) ?? value]]
         case 'number':
-        case 'integer':
-          return [[name, Number(value)]]
+        case 'integer': {
+          const num = Number(value)
+          if (!Number.isFinite(num)) {
+            throw new Error(`"${field.title ?? name}" must be a valid number.`)
+          }
+          if (kindOf(field) === 'integer' && !Number.isInteger(num)) {
+            throw new Error(`"${field.title ?? name}" must be a whole number.`)
+          }
+          return [[name, num]]
+        }
         case 'boolean':
           return [[name, value === 'true']]
         case 'json':
@@ -91,10 +99,27 @@ export function ToolField({
 
   return (
     <div className={cn('min-w-0', isCode && 'sm:col-span-2')}>
-      <label htmlFor={id} className="mb-1.5 block font-medium wrap-anywhere">
-        {field.title ?? name}
-        {!required && <span className="font-normal text-muted-foreground"> (optional)</span>}
-      </label>
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <label htmlFor={id} className="block font-medium wrap-anywhere">
+          {field.title ?? name}
+          {!required && <span className="font-normal text-muted-foreground"> (optional)</span>}
+        </label>
+        {kind === 'json' && value.trim().length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                onChange(JSON.stringify(JSON.parse(value), null, 2))
+              } catch {
+                // Leave invalid JSON untouched so the user can fix it.
+              }
+            }}
+            className="rounded-full px-2.5 py-0.5 text-xs font-medium text-primary transition-colors hover:bg-tonal"
+          >
+            Format JSON
+          </button>
+        )}
+      </div>
       {options ? (
         <div className="relative">
           <select {...shared} className="field appearance-none pr-11">

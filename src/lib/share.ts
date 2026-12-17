@@ -24,10 +24,10 @@ export function readShareLink(hash: string): SharedCall | undefined {
 }
 
 /** The server keeps no sessions, so a single request is enough to call a tool. */
-export function curlCommand({ tool, args }: SharedCall) {
+export function curlCommand({ tool, args }: SharedCall, url = MCP_URL) {
   const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: tool, arguments: args } })
   return [
-    `curl -s ${MCP_URL}`,
+    `curl -s ${url}`,
     "-H 'Content-Type: application/json'",
     "-H 'Accept: application/json, text/event-stream'",
     `-d '${body.replaceAll("'", `'\\''`)}'`

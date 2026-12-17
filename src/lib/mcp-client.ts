@@ -38,6 +38,8 @@ export interface ServerInfo {
   name: string
   version: string
   protocol: string
+  instructions?: string
+  capabilities?: Record<string, unknown>
 }
 
 export interface Content {
@@ -102,7 +104,14 @@ export class McpClient {
       protocolVersion: PROTOCOL_VERSION,
       capabilities: {},
       clientInfo: { name: 'mcp-playground-web', version: '1' }
-    })) as { protocolVersion: string; serverInfo: { name: string; version: string } } | undefined
+    })) as
+      | {
+          protocolVersion: string
+          serverInfo: { name: string; version: string }
+          instructions?: string
+          capabilities?: Record<string, unknown>
+        }
+      | undefined
     if (!init?.serverInfo) throw new Error('This address did not answer like an MCP server.')
     this.protocol = init.protocolVersion
     await this.send('notifications/initialized')
@@ -118,7 +127,15 @@ export class McpClient {
       cursor = reply.nextCursor
       if (!cursor) break
     }
-    return { server: { ...init.serverInfo, protocol: init.protocolVersion }, tools }
+    return {
+      server: {
+        ...init.serverInfo,
+        protocol: init.protocolVersion,
+        instructions: init.instructions,
+        capabilities: init.capabilities
+      },
+      tools
+    }
   }
 
   callTool(name: string, args: Record<string, unknown>) {

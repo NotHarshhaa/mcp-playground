@@ -16,4 +16,10 @@ describe('share links', () => {
   it('escapes single quotes for the shell', () => {
     expect(curlCommand({ tool: 'x', args: { a: "it's" } })).toContain(`it'\\''s`)
   })
+
+  it('targets a custom server URL when provided', () => {
+    expect(curlCommand({ tool: 'x', args: {} }, 'https://other.example/mcp')).toContain(
+      'curl -s https://other.example/mcp'
+    )
+  })
 })

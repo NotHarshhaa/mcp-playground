@@ -40,7 +40,7 @@ const navClass =
 export default function Page() {
   return (
     <>
-      <header className="sticky top-0 z-50 bg-background">
+      <header className="sticky top-0 z-50 bg-background/85 backdrop-blur-md">
         <div className="site-shell flex h-16 items-center justify-between gap-4">
           <a href="#top" className="flex min-h-11 items-center gap-2.5 font-heading text-lg font-semibold">
             <Image src="/logo.svg" alt="" width={28} height={28} priority className="size-7" />
@@ -74,7 +74,10 @@ export default function Page() {
               {TOOLS.length} of them for DevOps and AI work. Run one here, connect your own assistant, or test a server
               of yours.
             </p>
-            <div className="mt-8 flex max-w-2xl items-center gap-2 rounded-3xl bg-card p-2 pl-5 max-sm:flex-col max-sm:items-stretch max-sm:p-4">
+            <div className="mt-8 flex max-w-2xl items-center gap-2 rounded-3xl bg-card p-2 pl-4 max-sm:flex-col max-sm:items-stretch max-sm:p-4">
+              <span className="inline-flex w-fit shrink-0 items-center rounded-full bg-tonal px-2.5 py-1 font-mono text-xs font-medium text-tonal-foreground">
+                HTTP
+              </span>
               <code className="min-w-0 flex-1 wrap-anywhere max-sm:pb-2 max-sm:text-[0.8rem]">{MCP_URL}</code>
               <CopyButton getText={MCP_URL} />
             </div>

@@ -33,6 +33,12 @@ const CLIENTS = [
     code: json({ servers: { harshhaa: { type: 'http', url: MCP_URL } } })
   },
   {
+    value: 'gemini',
+    label: 'Gemini CLI',
+    step: 'Add this to ~/.gemini/settings.json.',
+    code: json({ mcpServers: { harshhaa: { httpUrl: MCP_URL } } })
+  },
+  {
     value: 'inspector',
     label: 'MCP Inspector',
     step: 'Run this, then choose Streamable HTTP and enter the server address shown at the top of this page.',

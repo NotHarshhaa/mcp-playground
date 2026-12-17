@@ -8,12 +8,14 @@ export function CopyButton({
   getText,
   label = 'Copy',
   icon: Icon = Copy,
-  className
+  className,
+  onError
 }: {
   getText: string | (() => string)
   label?: string
   icon?: LucideIcon
   className?: string
+  onError?: (message: string) => void
 }) {
   const [copied, setCopied] = useState(false)
 
@@ -27,8 +29,10 @@ export function CopyButton({
     try {
       await navigator.clipboard.writeText(typeof getText === 'string' ? getText : getText())
       setCopied(true)
-    } catch {
-      // Clipboard access was blocked, or the form holds something that cannot be copied yet.
+    } catch (error) {
+      if (onError) {
+        onError(error instanceof Error ? error.message : 'Could not copy to clipboard.')
+      }
     }
   }
 
