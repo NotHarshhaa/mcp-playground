@@ -18,28 +18,38 @@ export function CopyButton({
   onError?: (message: string) => void
 }) {
   const [copied, setCopied] = useState(false)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
-    if (!copied) return
-    const timer = window.setTimeout(() => setCopied(false), 2000)
+    if (!copied && !failed) return
+    const timer = window.setTimeout(() => {
+      setCopied(false)
+      setFailed(false)
+    }, 2000)
     return () => window.clearTimeout(timer)
-  }, [copied])
+  }, [copied, failed])
 
   const copy = async () => {
+    let text: string
     try {
-      await navigator.clipboard.writeText(typeof getText === 'string' ? getText : getText())
-      setCopied(true)
+      text = typeof getText === 'string' ? getText : getText()
     } catch (error) {
-      if (onError) {
-        onError(error instanceof Error ? error.message : 'Could not copy to clipboard.')
-      }
+      onError?.(error instanceof Error ? error.message : 'There is nothing to copy yet.')
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+    } catch {
+      setFailed(true)
+      onError?.('The browser blocked access to the clipboard.')
     }
   }
 
   return (
     <button type="button" onClick={copy} className={cn('button', className)}>
       {copied ? <Check aria-hidden /> : <Icon aria-hidden />}
-      <span aria-live="polite">{copied ? 'Copied' : label}</span>
+      <span aria-live="polite">{copied ? 'Copied' : failed ? 'Copy failed' : label}</span>
     </button>
   )
 }

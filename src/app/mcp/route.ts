@@ -27,7 +27,7 @@ export async function POST(request: Request) {
     return rpcError(413, -32600, 'Request is too large.')
   }
   const body = await request.text()
-  if (body.length > MAX_BODY_BYTES) return rpcError(413, -32600, 'Request is too large.')
+  if (Buffer.byteLength(body) > MAX_BODY_BYTES) return rpcError(413, -32600, 'Request is too large.')
 
   let parsedBody: unknown
   try {

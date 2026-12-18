@@ -1,53 +1,74 @@
 'use client'
 
 import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
-import { Eraser, Link2, Play, RotateCcw, ShieldCheck, Terminal, TriangleAlert } from 'lucide-react'
+import {
+  CircleStop,
+  Eraser,
+  Link2,
+  LoaderCircle,
+  Play,
+  RotateCcw,
+  ShieldCheck,
+  Terminal,
+  TriangleAlert
+} from 'lucide-react'
 import type { Exchange, McpClient, RemoteTool } from '@/lib/mcp-client'
 import { curlCommand, shareLink } from '@/lib/share'
+import { cn } from '@/lib/utils'
 import { ButtonGroup } from './button-group'
+import { goToLine } from './code-area'
 import { CopyButton } from './copy-button'
-import { fieldsOf, initialValues, toArguments, ToolField, type Values } from './tool-field'
+import { fieldsOf, initialValues, isCodeField, toArguments, ToolField } from './tool-field'
 import { HistoryView, Messages, Result, type Outcome } from './tool-output'
-import type { RunEntry } from './workbench'
+import type { Draft, RunEntry } from './workbench'
 
 export function ToolRunner({
   tool,
   client,
   serverUrl,
+  hasToken,
   exchanges,
   onClearExchanges,
   history,
   onRecordRun,
   onRestoreRun,
+  onClearHistory,
   isOwnServer,
   sharedArgs,
-  restored
+  draft = {},
+  onDraft
 }: {
   tool: RemoteTool
   client: McpClient
   serverUrl: string
+  hasToken: boolean
   exchanges: Exchange[]
   onClearExchanges: () => void
   history: RunEntry[]
   onRecordRun: (entry: Omit<RunEntry, 'id' | 'timestamp'>) => void
   onRestoreRun: (entry: RunEntry) => void
+  onClearHistory: () => void
   isOwnServer: boolean
   sharedArgs?: Record<string, unknown>
-  restored?: { key: number; values: Values; outcome: Outcome }
+  /** Lives in the workbench, so input, results and running calls survive a look at another tool. */
+  draft?: Draft
+  onDraft: (change: Partial<Draft>) => void
 }) {
-  const [values, setValues] = useState<Values>(() => restored?.values ?? initialValues(tool, sharedArgs))
-  const [running, setRunning] = useState(false)
-  const [outcome, setOutcome] = useState<Outcome | undefined>(restored?.outcome)
-  const [lastDurationMs, setLastDurationMs] = useState<number>()
+  const { values = initialValues(tool, sharedArgs), outcome, ms: lastDurationMs, controller } = draft
+  const running = controller !== undefined
   const [formError, setFormError] = useState<string>()
   const [view, setView] = useState<'result' | 'messages' | 'history'>('result')
+  const form = useRef<HTMLFormElement>(null)
   const output = useRef<HTMLDivElement>(null)
 
   const fields = fieldsOf(tool)
+  const hasCode = fields.some(([, field]) => isCodeField(field))
   const call = () => ({ tool: tool.name, args: toArguments(tool, values) })
   const toolTitle = tool.title ?? tool.annotations?.title ?? tool.name
 
-  const execute = async () => {
+  const run = async (event: FormEvent) => {
+    event.preventDefault()
+    if (running) return
     setFormError(undefined)
     let args: Record<string, unknown>
     try {
@@ -57,21 +78,20 @@ export function ToolRunner({
       return
     }
 
-    setRunning(true)
+    const nextController = new AbortController()
+    onDraft({ controller: nextController })
     setView('result')
     const started = performance.now()
     let nextOutcome: Outcome
     try {
-      nextOutcome = { result: await client.callTool(tool.name, args) }
+      nextOutcome = { result: await client.callTool(tool.name, args, nextController.signal) }
     } catch (error) {
       nextOutcome = { error: error instanceof Error ? error.message : 'The request failed.' }
     }
     const ms = Math.round(performance.now() - started)
 
-    setOutcome(nextOutcome)
-    setLastDurationMs(ms)
-    onRecordRun({ toolName: tool.name, toolTitle, values: { ...values }, outcome: nextOutcome, ms })
-    setRunning(false)
+    onDraft({ outcome: nextOutcome, ms, controller: undefined })
+    onRecordRun({ toolName: tool.name, toolTitle, values, outcome: nextOutcome, ms })
 
     // Bring the answer into view when it lands below the fold.
     requestAnimationFrame(() => {
@@ -80,31 +100,27 @@ export function ToolRunner({
     })
   }
 
-  const run = (event: FormEvent) => {
-    event.preventDefault()
-    void execute()
-  }
-
   const handleKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
-    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !running) {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
       event.preventDefault()
-      void execute()
+      // Goes through the browser's own checks, just like the button.
+      event.currentTarget.requestSubmit()
     }
   }
 
   const loadExample = () => {
     setFormError(undefined)
-    setValues(initialValues(tool))
+    onDraft({ values: initialValues(tool) })
   }
 
   const clearFields = () => {
     setFormError(undefined)
-    setValues(Object.fromEntries(fields.map(([name]) => [name, ''])))
+    onDraft({ values: Object.fromEntries(fields.map(([name]) => [name, ''])) })
   }
 
   return (
     <div className="grid min-w-0 gap-4">
-      <form onSubmit={run} onKeyDown={handleKeyDown} className="rounded-2xl bg-card p-5 sm:p-7">
+      <form ref={form} onSubmit={run} onKeyDown={handleKeyDown} className="rounded-2xl bg-card p-5 sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
             <h3 className="text-2xl font-semibold wrap-anywhere">{toolTitle}</h3>
@@ -142,7 +158,7 @@ export function ToolRunner({
                 value={values[name] ?? ''}
                 onChange={(value) => {
                   setFormError(undefined)
-                  setValues((all) => ({ ...all, [name]: value }))
+                  onDraft({ values: { ...values, [name]: value } })
                 }}
               />
             ))}
@@ -166,9 +182,19 @@ export function ToolRunner({
             title="Run tool (Ctrl+Enter / Cmd+Enter)"
             className="button max-sm:w-full"
           >
-            <Play aria-hidden />
+            {running ? <LoaderCircle aria-hidden className="animate-spin" /> : <Play aria-hidden />}
             {running ? 'Running…' : 'Run tool'}
           </button>
+          {running && (
+            <button
+              type="button"
+              onClick={() => controller.abort()}
+              className="button button-tonal px-4 max-sm:flex-1"
+            >
+              <CircleStop aria-hidden />
+              Cancel
+            </button>
+          )}
 
           {fields.length > 0 && (
             <>
@@ -193,17 +219,17 @@ export function ToolRunner({
             </>
           )}
 
-          {isOwnServer && (
-            <CopyButton
-              getText={() => shareLink(call(), window.location.origin)}
-              label="Copy link"
-              icon={Link2}
-              onError={setFormError}
-              className="button-tonal px-4 max-sm:flex-1"
-            />
-          )}
           <CopyButton
-            getText={() => curlCommand(call(), isOwnServer ? undefined : serverUrl)}
+            getText={() =>
+              shareLink({ ...call(), ...(!isOwnServer && { server: serverUrl }) }, window.location.origin)
+            }
+            label="Copy link"
+            icon={Link2}
+            onError={setFormError}
+            className="button-tonal px-4 max-sm:flex-1"
+          />
+          <CopyButton
+            getText={() => curlCommand(call(), isOwnServer ? undefined : serverUrl, hasToken)}
             label="Copy curl"
             icon={Terminal}
             onError={setFormError}
@@ -224,7 +250,7 @@ export function ToolRunner({
               { value: 'history', label: `History (${history.length})` }
             ]}
           />
-          {view === 'result' && lastDurationMs !== undefined && outcome && (
+          {view === 'result' && !running && lastDurationMs !== undefined && outcome && (
             <span className="rounded-full bg-muted px-3 py-1 font-mono text-xs text-muted-foreground tabular-nums">
               {lastDurationMs} ms
             </span>
@@ -233,9 +259,10 @@ export function ToolRunner({
 
         <div className="mt-5">
           {view === 'result' && (
-            <div aria-live="polite" aria-busy={running}>
+            <div aria-live="polite" aria-busy={running} className={cn('transition-opacity', running && 'opacity-50')}>
               <Result
                 outcome={outcome}
+                onGoToLine={hasCode ? (line) => goToLine(form.current, line) : undefined}
                 hint={
                   isOwnServer && !sharedArgs
                     ? 'The example above is ready to go. Run it, or put in your own. Tip: press Ctrl+Enter (or Cmd+Enter) to run.'
@@ -248,6 +275,7 @@ export function ToolRunner({
           {view === 'history' && (
             <HistoryView
               history={history}
+              onClear={onClearHistory}
               onRestore={(entry) => {
                 onRestoreRun(entry)
                 setView('result')

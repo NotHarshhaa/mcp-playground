@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isPlainSecret, isUnpinnedImage } from './checks'
 import { defineTool, reviewReport, type ReportItem } from './types'
 import { asObject, asObjects, isObject, parseYaml, type Json } from './yaml'
 
@@ -6,6 +7,8 @@ import { asObject, asObjects, isObject, parseYaml, type Json } from './yaml'
 const REMOVED_APIS: Record<string, string> = {
   'extensions/v1beta1/Deployment': 'apps/v1',
   'extensions/v1beta1/DaemonSet': 'apps/v1',
+  'extensions/v1beta1/ReplicaSet': 'apps/v1',
+  'extensions/v1beta1/NetworkPolicy': 'networking.k8s.io/v1',
   'extensions/v1beta1/Ingress': 'networking.k8s.io/v1',
   'networking.k8s.io/v1beta1/Ingress': 'networking.k8s.io/v1',
   'apps/v1beta1/Deployment': 'apps/v1',
@@ -15,6 +18,11 @@ const REMOVED_APIS: Record<string, string> = {
   'apps/v1beta2/DaemonSet': 'apps/v1',
   'batch/v1beta1/CronJob': 'batch/v1',
   'policy/v1beta1/PodDisruptionBudget': 'policy/v1',
+  'rbac.authorization.k8s.io/v1beta1/Role': 'rbac.authorization.k8s.io/v1',
+  'rbac.authorization.k8s.io/v1beta1/RoleBinding': 'rbac.authorization.k8s.io/v1',
+  'rbac.authorization.k8s.io/v1beta1/ClusterRole': 'rbac.authorization.k8s.io/v1',
+  'rbac.authorization.k8s.io/v1beta1/ClusterRoleBinding': 'rbac.authorization.k8s.io/v1',
+  'apiextensions.k8s.io/v1beta1/CustomResourceDefinition': 'apiextensions.k8s.io/v1',
   'autoscaling/v2beta1/HorizontalPodAutoscaler': 'autoscaling/v2',
   'autoscaling/v2beta2/HorizontalPodAutoscaler': 'autoscaling/v2'
 }
@@ -85,13 +93,12 @@ function checkResource(resource: Json): ReportItem[] {
   for (const container of [...containers, ...asObjects(pod.initContainers)]) {
     const name = `container ${container.name ?? '(unnamed)'}`
     const image = typeof container.image === 'string' ? container.image : ''
-    const tag = image.split('/').pop()!.split(':')[1]
     const security = asObject(container.securityContext)
     const resources = asObject(container.resources)
 
     if (!image) {
       add('error', `${name} has no image`, 'Set the image field.')
-    } else if (!image.includes('@sha256:') && (!tag || tag === 'latest')) {
+    } else if (isUnpinnedImage(image)) {
       add('warning', `${name} uses an unpinned image`, `${image} can change under you. Use a version tag or a digest.`)
     }
     if (security.privileged === true) {
@@ -114,7 +121,7 @@ function checkResource(resource: Json): ReportItem[] {
       add('warning', `${name} has no memory limit`, 'A leak can take down other pods on the node.')
     }
     for (const variable of asObjects(container.env)) {
-      if (/password|passwd|secret|token|api_?key/i.test(String(variable.name)) && variable.value) {
+      if (isPlainSecret(String(variable.name), variable.value)) {
         add(
           'error',
           `${name} has a secret in plain text`,
@@ -135,7 +142,7 @@ function checkResource(resource: Json): ReportItem[] {
 }
 
 export function checkManifest(manifest: string): ReportItem[] {
-  const { values, errors } = parseYaml(manifest)
+  const { values, errors } = parseYaml(manifest, { merge: true })
   if (values.length + errors.length === 0) throw new Error('No Kubernetes resources found in this YAML.')
 
   return [

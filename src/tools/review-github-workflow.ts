@@ -4,9 +4,9 @@ import { asObject, asObjects, isObject, parseYaml, type Json } from './yaml'
 
 /** Event fields that anyone opening an issue or pull request controls. */
 const UNTRUSTED_INPUT =
-  /\$\{\{[^}]*\b(github\.head_ref|github\.event\.[\w.*[\]]*(title|body|message|head\.ref|page_name|author\.name|author\.email))\b[^}]*\}\}/
+  /\$\{\{[^}]*\b(github\.head_ref|github\.event\.[\w.*[\]]*(title|body|message|head\.ref|head\.label|page_name|author\.name|author\.email))\b[^}]*\}\}/
 
-const asList = (value: unknown): unknown[] => (Array.isArray(value) ? value : value === undefined ? [] : [value])
+const asList = (value: unknown): unknown[] => (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value])
 
 function checkAction(uses: string, where: string): ReportItem[] {
   if (uses.startsWith('./') || uses.startsWith('docker://')) return []
@@ -99,6 +99,9 @@ export function checkWorkflow(source: string): ReportItem[] {
         `${name}: token permissions are not set`,
         'It gets the repository default, which may allow writes. Start with contents: read.'
       )
+    }
+    if (job.permissions === 'write-all') {
+      add('warning', `${name}: token can write to everything`, 'List only the permissions this job needs.')
     }
     for (const need of asList(job.needs)) {
       if (!Object.hasOwn(jobs, String(need))) {

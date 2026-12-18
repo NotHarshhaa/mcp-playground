@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isPlainSecret, isUnpinnedImage } from './checks'
 import { defineTool, reviewReport, type ReportItem } from './types'
 
 interface Instruction {
@@ -21,16 +22,29 @@ function parse(source: string): Instruction[] {
       const next = lines[++index]!.trim()
       if (next && !next.startsWith('#')) text = `${text.slice(0, -1).trimEnd()} ${next}`
     }
-    const heredoc = /^(?:RUN|COPY|ADD)\b.*<<-?\s*["']?(\w+)["']?/i.exec(text)?.[1]
+    // No space may follow <<, which tells a heredoc from a shift or a here-string.
+    const heredoc = /^(?:RUN|COPY|ADD)\b.*(?<!<)<<-?["']?([A-Za-z_]\w*)["']?/i.exec(text)?.[1]
     if (heredoc) {
       const end = lines.findIndex((body, at) => at > index && body.trim() === heredoc)
-      index = end === -1 ? lines.length : end
+      if (end !== -1) index = end
     }
     const [name = '', ...rest] = text.split(/\s+/)
     instructions.push({ line, name: name.toUpperCase(), args: rest.join(' ') })
   }
   return instructions
 }
+
+/** Reads `ENV A=1 B="2 3"` and the older `ENV A 1`. */
+function variables(args: string): [string, string][] {
+  if (!/^[^\s=]+=/.test(args)) {
+    const [name = '', ...value] = args.split(' ')
+    return [[name, value.join(' ')]]
+  }
+  return [...args.matchAll(/([^\s=]+)=("(?:[^"\\]|\\.)*"|'[^']*'|(?:\\.|\S)*)/g)].map(([, name, value]) => [name!, value!])
+}
+
+/** An apt install within one command, so a later `npm install` does not count. */
+const APT_INSTALL = /\bapt(-get)?\s[^;&|]*\binstall\b/
 
 const INSTALLS_DEPENDENCIES =
   /\b(npm (ci|i|install)|pnpm (i|install)|yarn install|pip3? install|poetry install|uv sync|go mod download|bundle install|composer install)\b/
@@ -44,7 +58,9 @@ export function reviewDockerfileSource(source: string): ReportItem[] {
     throw new Error('No FROM instruction found, so this does not look like a Dockerfile.')
   }
 
-  const stages = new Set<string>()
+  /** Each named stage and the user it ends with, which stages built on it inherit. */
+  const stages = new Map<string, string>()
+  let stage = ''
   let user = ''
   let copiedEverythingAt = 0
 
@@ -52,22 +68,24 @@ export function reviewDockerfileSource(source: string): ReportItem[] {
     switch (name) {
       case 'FROM': {
         const [image = '', , alias] = args.replace(/--platform=\S+\s*/, '').split(/\s+/)
-        const tag = image.split('/').pop()!.split(':')[1]
-        const pinned = image.includes('@sha256:') || image.includes('$') || image === 'scratch' || stages.has(image)
-        if (!pinned && (!tag || tag === 'latest')) {
+        const inherited = stages.get(image.toLowerCase())
+        const isExternal = inherited === undefined && !image.includes('$') && image !== 'scratch'
+        if (isExternal && isUnpinnedImage(image)) {
           add(
             'warning',
             `Line ${line}: pin the base image`,
             `${image} can change between builds. Use a version tag or a digest.`
           )
         }
-        if (alias) stages.add(alias)
-        user = ''
+        user = inherited ?? (/:.*nonroot/.test(image) ? 'nonroot' : '')
+        stage = alias?.toLowerCase() ?? ''
+        if (stage) stages.set(stage, user)
         copiedEverythingAt = 0
         break
       }
       case 'USER':
         user = args
+        if (stage) stages.set(stage, user)
         break
       case 'ADD':
         if (!/\.(tar|tgz|tar\.\w+)\b|https?:|git@|<</.test(args)) {
@@ -83,7 +101,7 @@ export function reviewDockerfileSource(source: string): ReportItem[] {
         break
       case 'ENV':
       case 'ARG':
-        if (/(password|passwd|secret|token|api_?key|private_?key)\w*[= ]\s*[^\s$]/i.test(args)) {
+        if (variables(args).some(([variable, value]) => isPlainSecret(variable, value))) {
           add(
             'error',
             `Line ${line}: secret stored in the image`,
@@ -111,7 +129,7 @@ export function reviewDockerfileSource(source: string): ReportItem[] {
         }
         break
       case 'RUN':
-        if (/\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z)?sh\b/.test(args)) {
+        if (/\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+(-\S+\s+)*)?(ba|z)?sh\b/.test(args)) {
           add(
             'warning',
             `Line ${line}: remote script piped into a shell`,
@@ -121,8 +139,8 @@ export function reviewDockerfileSource(source: string): ReportItem[] {
         if (/\bsudo\b/.test(args)) {
           add('info', `Line ${line}: sudo is not needed`, 'Builds already run as root unless USER changed it.')
         }
-        if (/\bapt(-get)?\b.*\binstall\b/.test(args)) {
-          if (!/\s(-y|-qy|-yq|-qqy|--yes|--assume-yes)\b/.test(args)) {
+        if (APT_INSTALL.test(args)) {
+          if (!/\s(-[a-z]*y[a-z]*|-qq|--yes|--assume-yes)\b/.test(args)) {
             add('error', `Line ${line}: apt install waits for an answer`, 'Add -y, or the build stops at the prompt.')
           }
           if (!args.includes('--no-install-recommends')) {

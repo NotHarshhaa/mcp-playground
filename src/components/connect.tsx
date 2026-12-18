@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { Download } from 'lucide-react'
 import { MCP_URL } from '@/lib/site'
 import { ButtonGroup } from './button-group'
 import { CopyButton } from './copy-button'
@@ -24,13 +25,21 @@ const CLIENTS = [
     value: 'cursor',
     label: 'Cursor',
     step: 'Add this to ~/.cursor/mcp.json.',
-    code: json({ mcpServers: { harshhaa: { url: MCP_URL } } })
+    code: json({ mcpServers: { harshhaa: { url: MCP_URL } } }),
+    install: `cursor://anysphere.cursor-deeplink/mcp/install?name=harshhaa&config=${encodeURIComponent(btoa(JSON.stringify({ url: MCP_URL })))}`
   },
   {
     value: 'vscode',
     label: 'VS Code',
     step: 'Add this to .vscode/mcp.json in your project.',
-    code: json({ servers: { harshhaa: { type: 'http', url: MCP_URL } } })
+    code: json({ servers: { harshhaa: { type: 'http', url: MCP_URL } } }),
+    install: `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: 'harshhaa', type: 'http', url: MCP_URL }))}`
+  },
+  {
+    value: 'codex',
+    label: 'Codex',
+    step: 'Run this in your terminal.',
+    code: `codex mcp add harshhaa --url ${MCP_URL}`
   },
   {
     value: 'gemini',
@@ -60,7 +69,15 @@ export function Connect() {
       >
         {client.code}
       </pre>
-      <CopyButton key={selected} getText={client.code} className="button-tonal mt-4" />
+      <div className="mt-4 flex flex-wrap gap-2">
+        <CopyButton key={selected} getText={client.code} className="button-tonal" />
+        {'install' in client && (
+          <a href={client.install} className="button">
+            <Download aria-hidden />
+            Add to {client.label}
+          </a>
+        )}
+      </div>
     </div>
   )
 }

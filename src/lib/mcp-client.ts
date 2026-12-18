@@ -9,6 +9,9 @@ export interface Exchange {
   request: { method: string; params?: Record<string, unknown> }
   /** Empty for notifications, which have no reply. */
   response?: unknown
+  /** Why there was no answer at all. */
+  failure?: string
+  /** The HTTP status, or 0 when the server did not answer. */
   status: number
   ms: number
 }
@@ -96,7 +99,8 @@ export class McpClient {
 
   constructor(
     private url: string,
-    private onExchange: (exchange: Exchange) => void
+    private onExchange: (exchange: Exchange) => void,
+    private token?: string
   ) {}
 
   async connect(): Promise<{ server: ServerInfo; tools: RemoteTool[] }> {
@@ -118,13 +122,14 @@ export class McpClient {
 
     const tools: RemoteTool[] = []
     let cursor: string | undefined
-    for (let page = 0; page < MAX_TOOL_PAGES; page++) {
-      const reply = (await this.send('tools/list', cursor ? { cursor } : undefined)) as {
-        tools: RemoteTool[]
-        nextCursor?: string
-      }
-      tools.push(...reply.tools)
-      cursor = reply.nextCursor
+    // A server with only prompts or resources says so, and would answer tools/list with an error.
+    const pages = !init.capabilities || 'tools' in init.capabilities ? MAX_TOOL_PAGES : 0
+    for (let page = 0; page < pages; page++) {
+      const reply = (await this.send('tools/list', cursor ? { cursor } : undefined)) as
+        | { tools?: RemoteTool[]; nextCursor?: string }
+        | undefined
+      tools.push(...(reply?.tools ?? []).map((tool) => ({ ...tool, inputSchema: tool.inputSchema ?? {} })))
+      cursor = reply?.nextCursor
       if (!cursor) break
     }
     return {
@@ -138,15 +143,17 @@ export class McpClient {
     }
   }
 
-  callTool(name: string, args: Record<string, unknown>) {
-    return this.send('tools/call', { name, arguments: args }) as Promise<ToolResult>
+  callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal) {
+    return this.send('tools/call', { name, arguments: args }, signal) as Promise<ToolResult>
   }
 
-  private async send(method: string, params?: Record<string, unknown>): Promise<unknown> {
+  private async send(method: string, params?: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
     const id = this.nextId++
     const isNotification = method.startsWith('notifications/')
     const request = { jsonrpc: '2.0', ...(!isNotification && { id }), method, ...(params && { params }) }
     const started = performance.now()
+    const elapsed = () => Math.round(performance.now() - started)
+    const timeout = AbortSignal.timeout(TIMEOUT_MS)
 
     let response: Response
     let reply: Reply | undefined
@@ -154,10 +161,11 @@ export class McpClient {
       response = await fetch(this.url, {
         method: 'POST',
         credentials: 'omit',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json, text/event-stream',
+          ...(this.token && { Authorization: `Bearer ${this.token}` }),
           ...(this.protocol && { 'MCP-Protocol-Version': this.protocol }),
           ...(this.session && { 'Mcp-Session-Id': this.session })
         },
@@ -173,21 +181,28 @@ export class McpClient {
         if (text && !isNotification && (response.ok || text.startsWith('{'))) reply = JSON.parse(text) as Reply
       }
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'TimeoutError') {
-        throw new Error('The server took too long to answer.')
-      }
-      if (error instanceof SyntaxError) throw new Error('This address did not answer like an MCP server.')
-      throw new Error(
-        'The browser could not reach the server. It may be offline, or it may not allow calls from web pages.'
-      )
+      const failure = signal?.aborted
+        ? 'You cancelled this call.'
+        : timeout.aborted
+          ? 'The server took too long to answer.'
+          : error instanceof SyntaxError
+            ? 'This address did not answer like an MCP server.'
+            : 'The browser could not reach the server. It may be offline, or it may not allow calls from web pages.'
+      this.onExchange({ id, request, failure, status: 0, ms: elapsed() })
+      // Tells the server it can stop working. Nobody waits for the outcome.
+      if (signal?.aborted) void this.send('notifications/cancelled', { requestId: id }).catch(() => {})
+      throw new Error(failure)
     }
 
-    const ms = Math.round(performance.now() - started)
-    this.onExchange({ id, request, response: reply, status: response.status, ms })
-    if (reply?.error) throw new Error(reply.error.message)
+    this.onExchange({ id, request, response: reply, status: response.status, ms: elapsed() })
     if (response.status === 401 || response.status === 403) {
-      throw new Error('This server needs a sign-in, which the playground does not support.')
+      throw new Error(
+        this.token
+          ? 'The server did not accept this access token.'
+          : 'This server needs a sign-in. If it accepts access tokens, add one and connect again.'
+      )
     }
+    if (reply?.error) throw new Error(reply.error.message)
     if (!response.ok) throw new Error(`The server answered with HTTP ${response.status}.`)
     if (!isNotification && !reply) throw new Error('The server closed the connection without answering.')
     return reply?.result

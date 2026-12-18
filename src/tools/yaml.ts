@@ -8,11 +8,14 @@ export const isObject = (value: unknown): value is Json =>
 export const asObject = (value: unknown): Json => (isObject(value) ? value : {})
 export const asObjects = (value: unknown): Json[] => (Array.isArray(value) ? value.filter(isObject) : [])
 
-/** Parses every document. Broken ones become findings, and empty ones are dropped. */
-export function parseYaml(source: string): { values: unknown[]; errors: ReportItem[] } {
+/**
+ * Parses every document. Broken ones become findings, and empty ones are dropped.
+ * `merge` expands `<<` keys, which Kubernetes and Compose support but GitHub Actions does not.
+ */
+export function parseYaml(source: string, options?: { merge?: boolean }): { values: unknown[]; errors: ReportItem[] } {
   const values: unknown[] = []
   const errors: ReportItem[] = []
-  for (const document of parseAllDocuments(source)) {
+  for (const document of parseAllDocuments(source, options)) {
     if (document.errors.length === 0) {
       const value: unknown = document.toJS()
       if (value !== null && value !== undefined) values.push(value)

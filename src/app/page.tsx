@@ -75,10 +75,10 @@ export default function Page() {
               of yours.
             </p>
             <div className="mt-8 flex max-w-2xl items-center gap-2 rounded-3xl bg-card p-2 pl-4 max-sm:flex-col max-sm:items-stretch max-sm:p-4">
-              <span className="inline-flex w-fit shrink-0 items-center rounded-full bg-tonal px-2.5 py-1 font-mono text-xs font-medium text-tonal-foreground">
+              <span className="inline-flex w-fit shrink-0 items-center rounded-full bg-tonal px-2.5 py-1 font-mono text-xs font-medium text-tonal-foreground lg:max-xl:hidden">
                 HTTP
               </span>
-              <code className="min-w-0 flex-1 wrap-anywhere max-sm:pb-2 max-sm:text-[0.8rem]">{MCP_URL}</code>
+              <code className="min-w-0 flex-1 wrap-anywhere text-sm max-sm:pb-2">{MCP_URL}</code>
               <CopyButton getText={MCP_URL} />
             </div>
           </div>
@@ -109,8 +109,9 @@ export default function Page() {
               <h3 className="text-xl font-semibold">Then ask it something</h3>
               <ul className="group-list mt-4">
                 {PROMPTS.map((prompt) => (
-                  <li key={prompt} className="p-4">
+                  <li key={prompt} className="flex items-center justify-between gap-3 p-4">
                     {prompt}
+                    <CopyButton getText={prompt} className="button-tonal min-h-9 px-3.5 text-xs" />
                   </li>
                 ))}
               </ul>

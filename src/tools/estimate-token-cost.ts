@@ -3,11 +3,13 @@ import { defineTool } from './types'
 
 const DAYS_PER_MONTH = 30
 
+/** Amounts under a dollar keep three significant digits, so tiny costs do not round to zero. */
 const money = (value: number) =>
   new Intl.NumberFormat('en-US', {
     style: 'currency',
     currency: 'USD',
-    maximumFractionDigits: value < 1 ? 5 : 2
+    minimumFractionDigits: 2,
+    maximumFractionDigits: value > 0 && value < 1 ? Math.min(20, 2 - Math.floor(Math.log10(value))) : 2
   }).format(value)
 
 const tokens = z.number().int().min(0).max(10_000_000)

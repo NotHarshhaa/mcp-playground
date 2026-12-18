@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import {
   ChevronDown,
   Clock,
@@ -9,6 +9,8 @@ import {
   FileCode,
   FolderSearch,
   Gauge,
+  Layers,
+  MemoryStick,
   Network,
   RotateCw,
   ScanSearch,
@@ -29,6 +31,7 @@ import { ToolRunner } from './tool-runner'
 const ICONS: Record<string, LucideIcon> = {
   check_kubernetes_yaml: FileCode,
   review_dockerfile: Container,
+  review_docker_compose: Layers,
   review_github_workflow: Workflow,
   review_mcp_tool: ScanSearch,
   explain_cron: Clock,
@@ -36,7 +39,20 @@ const ICONS: Record<string, LucideIcon> = {
   plan_subnets: Split,
   calculate_subnet: Network,
   estimate_token_cost: Coins,
+  estimate_gpu_memory: MemoryStick,
   search_projects: FolderSearch
+}
+
+const MAX_EXCHANGES = 200
+const MAX_HISTORY = 15
+
+/** What a visitor has typed and got back for one tool. */
+export interface Draft {
+  values?: Values
+  outcome?: Outcome
+  ms?: number
+  /** Set while a call is running. */
+  controller?: AbortController
 }
 
 export interface RunEntry {
@@ -55,24 +71,45 @@ type Connection =
   | { state: 'ready'; client: McpClient; server: ServerInfo; tools: RemoteTool[] }
 
 /** Connects to one MCP server and lists its tools. Give it a new `key` to start over. */
-export function Workbench({ url, isOwnServer, shared }: { url: string; isOwnServer: boolean; shared?: SharedCall }) {
+export function Workbench({
+  url,
+  token,
+  isOwnServer,
+  shared,
+  onReady
+}: {
+  url: string
+  token?: string
+  isOwnServer: boolean
+  shared?: SharedCall
+  onReady?: () => void
+}) {
   const [connection, setConnection] = useState<Connection>({ state: 'connecting' })
   const [exchanges, setExchanges] = useState<Exchange[]>([])
   const [history, setHistory] = useState<RunEntry[]>([])
   const [selected, setSelected] = useState(shared?.tool)
-  const [restored, setRestored] = useState<{ key: number; values: Values; outcome: Outcome }>()
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [query, setQuery] = useState('')
   const [showInfo, setShowInfo] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const filter = useRef<HTMLInputElement>(null)
+  const runner = useRef<HTMLDivElement>(null)
+  const handleReady = useEffectEvent(() => onReady?.())
 
   useEffect(() => {
     let active = true
-    const client = new McpClient(url, (exchange) => {
-      if (active) setExchanges((all) => [exchange, ...all])
-    })
+    const client = new McpClient(
+      url,
+      (exchange) => {
+        if (active) setExchanges((all) => [exchange, ...all].slice(0, MAX_EXCHANGES))
+      },
+      token
+    )
     client.connect().then(
       ({ server, tools }) => {
-        if (active) setConnection({ state: 'ready', client, server, tools })
+        if (!active) return
+        setConnection({ state: 'ready', client, server, tools })
+        handleReady()
       },
       (error: unknown) => {
         if (active) {
@@ -83,7 +120,7 @@ export function Workbench({ url, isOwnServer, shared }: { url: string; isOwnServ
     return () => {
       active = false
     }
-  }, [url, attempt])
+  }, [url, token, attempt])
 
   const retry = () => {
     setConnection({ state: 'connecting' })
@@ -105,22 +142,45 @@ export function Workbench({ url, isOwnServer, shared }: { url: string; isOwnServ
     })
   }, [tools, query])
 
-  const tool = tools.find(({ name }) => name === selected) ?? filteredTools[0] ?? tools[0]
+  // The filter only narrows the list. It never swaps the tool someone is working on.
+  const tool = tools.find(({ name }) => name === selected) ?? tools[0]
+  const missingTool = shared && tools.length > 0 && !tools.some(({ name }) => name === shared.tool)
 
   const recordRun = (entry: Omit<RunEntry, 'id' | 'timestamp'>) => {
     const timestamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-    setHistory((prev) => [{ ...entry, id: Date.now() + Math.random(), timestamp }, ...prev].slice(0, 15))
+    setHistory((prev) => [{ ...entry, id: Date.now() + Math.random(), timestamp }, ...prev].slice(0, MAX_HISTORY))
   }
 
-  const restoreRun = (entry: RunEntry) => {
-    setSelected(entry.toolName)
-    setRestored({ key: entry.id, values: entry.values, outcome: entry.outcome })
+  const updateDraft = (name: string, change: Partial<Draft>) =>
+    setDrafts((all) => ({ ...all, [name]: { ...all[name], ...change } }))
+
+  const restoreRun = ({ toolName, values, outcome, ms }: RunEntry) => {
+    setSelected(toolName)
+    updateDraft(toolName, { values, outcome, ms })
   }
 
   const selectTool = (name: string) => {
     setSelected(name)
-    setRestored(undefined)
+    // On small screens the list sits above the form, so move down to it.
+    requestAnimationFrame(() => {
+      const top = runner.current?.getBoundingClientRect().top ?? 0
+      if (top > window.innerHeight / 2) runner.current?.scrollIntoView({ block: 'start' })
+    })
   }
+
+  // "/" jumps to the filter, as on many developer sites.
+  useEffect(() => {
+    const focusFilter = (event: KeyboardEvent) => {
+      if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return
+      if (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]')) return
+      // The other workbench stays mounted while it is hidden.
+      if (!filter.current?.offsetParent) return
+      event.preventDefault()
+      filter.current.focus()
+    }
+    document.addEventListener('keydown', focusFilter)
+    return () => document.removeEventListener('keydown', focusFilter)
+  }, [])
 
   return (
     <>
@@ -194,6 +254,12 @@ export function Workbench({ url, isOwnServer, shared }: { url: string; isOwnServ
         </div>
       )}
 
+      {missingTool && (
+        <p className="mt-4 rounded-2xl bg-warning-container p-4 text-sm wrap-anywhere text-warning-container-foreground">
+          The link asks for a tool called {shared.tool}, which this server does not have. Here are the ones it does.
+        </p>
+      )}
+
       {connection.state === 'connecting' && (
         <div aria-hidden className="mt-6 grid gap-4 lg:grid-cols-[22rem_minmax(0,1fr)]">
           <div className="h-80 animate-pulse rounded-2xl bg-muted lg:h-[38rem]" />
@@ -212,12 +278,17 @@ export function Workbench({ url, isOwnServer, shared }: { url: string; isOwnServ
                     className="pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2 text-muted-foreground"
                   />
                   <input
+                    ref={filter}
                     type="search"
                     value={query}
                     onChange={(event) => setQuery(event.target.value)}
-                    placeholder={`Filter ${tools.length} tools…`}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') setQuery('')
+                      if (event.key === 'Enter' && filteredTools[0]) selectTool(filteredTools[0].name)
+                    }}
+                    placeholder={`Filter ${tools.length} tools, or press /`}
                     aria-label="Filter tools"
-                    className="field min-h-11 rounded-2xl bg-card pr-9 pl-10 text-sm"
+                    className="field min-h-11 rounded-2xl bg-card pr-9 pl-10 text-sm [&::-webkit-search-cancel-button]:hidden"
                   />
                   {query && (
                     <button
@@ -285,20 +356,25 @@ export function Workbench({ url, isOwnServer, shared }: { url: string; isOwnServ
               )}
             </div>
 
-            <ToolRunner
-              key={`${tool.name}-${restored?.key ?? 'default'}`}
-              tool={tool}
-              client={connection.client}
-              serverUrl={url}
-              exchanges={exchanges}
-              onClearExchanges={() => setExchanges([])}
-              history={history}
-              onRecordRun={recordRun}
-              onRestoreRun={restoreRun}
-              isOwnServer={isOwnServer}
-              sharedArgs={shared?.tool === tool.name ? shared.args : undefined}
-              restored={restored}
-            />
+            <div ref={runner} className="min-w-0 scroll-mt-20">
+              <ToolRunner
+                key={tool.name}
+                tool={tool}
+                client={connection.client}
+                serverUrl={url}
+                hasToken={Boolean(token)}
+                exchanges={exchanges}
+                onClearExchanges={() => setExchanges([])}
+                history={history}
+                onRecordRun={recordRun}
+                onRestoreRun={restoreRun}
+                onClearHistory={() => setHistory([])}
+                isOwnServer={isOwnServer}
+                sharedArgs={shared?.tool === tool.name ? shared.args : undefined}
+                draft={drafts[tool.name]}
+                onDraft={(change) => updateDraft(tool.name, change)}
+              />
+            </div>
           </div>
         ) : (
           <p className="mt-6 rounded-2xl bg-card p-6">This server works, but it does not offer any tools.</p>

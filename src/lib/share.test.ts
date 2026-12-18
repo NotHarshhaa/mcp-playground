@@ -23,3 +23,21 @@ describe('share links', () => {
     )
   })
 })
+
+describe('links to other servers', () => {
+  const call = { tool: 'x', args: { a: 1 }, server: 'https://other.example/mcp?v=1&w=2' }
+
+  it('keeps the server address', () => {
+    expect(readShareLink(new URL(shareLink(call)).hash)).toEqual(call)
+  })
+
+  it('refuses addresses that are not on the web, instead of using this server', () => {
+    expect(readShareLink('#server=javascript:alert(1)&tool=x')).toBeUndefined()
+    expect(readShareLink('#server=&tool=x')).toBeUndefined()
+  })
+
+  it('quotes awkward addresses and never prints a token', () => {
+    expect(curlCommand(call, call.server)).toContain(`curl -s 'https://other.example/mcp?v=1&w=2'`)
+    expect(curlCommand(call, 'https://a.example/mcp', true)).toContain('Bearer $MCP_TOKEN')
+  })
+})

@@ -48,7 +48,7 @@ function checkDefinition(tool: Json): ReportItem[] {
   }
 
   const annotations = asObject(tool.annotations)
-  const changesData = CHANGES_DATA.test(name)
+  const changesData = CHANGES_DATA.test(name.replace(/([a-z\d])([A-Z])/g, '$1_$2'))
   if (changesData && annotations.readOnlyHint === true) {
     add(
       'error',
